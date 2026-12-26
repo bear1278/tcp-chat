@@ -18,7 +18,7 @@ type ChatMessage struct {
 
 type Client struct {
 	ID       string
-	conn     net.Conn
+	Conn     net.Conn
 	JoinTime time.Time
 }
 
