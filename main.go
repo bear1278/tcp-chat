@@ -14,7 +14,10 @@ func main() {
 }
 
 func StartEchoServer(port string) error {
-	listener, _ := net.Listen("tcp", port)
+	listener, err := net.Listen("tcp", port)
+	if err != nil {
+		return err
+	}
 	defer listener.Close()
 	conn, err := listener.Accept()
 	if err != nil {
