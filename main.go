@@ -47,7 +47,7 @@ func StartEchoServer(port string, h *Hub) error {
 		if client == nil {
 			continue
 		}
-		go h.HandleClientMessages(client)
+		go h.handleClientMessages(client)
 	}
 }
 
@@ -170,7 +170,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
 	return client
 }
 
-func (h *Hub) HandleClientMessages(client *Client) {
+func (h *Hub) handleClientMessages(client *Client) {
 	defer func() {
 		if r := recover(); r != nil {
 			h.logger.Printf("recovered: %v", r)
