@@ -34,6 +34,7 @@ func (m *MessageHistory) GetRecent() []chatMessage.ChatMessage {
 	tempHead := m.Head
 	for tempHead%m.Size != m.Head%m.Size && tempHead >= 0 {
 		recent = append(recent, m.History[tempHead%m.Size])
+		tempHead++
 	}
 	m.mu.Unlock()
 	return recent

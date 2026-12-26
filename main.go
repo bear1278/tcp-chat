@@ -193,7 +193,7 @@ func (h *Hub) HandleCommand(client *Client, command string, his *MessageHistory)
 	case "/time":
 		output = fmt.Sprintf("%d", time.Now().Format("15:04:05"))
 	default:
-		msg := ParseIncomingMessage(output, client.ID)
+		msg := ParseIncomingMessage(command, client.ID)
 		his.Add(msg)
 		h.broadcast <- msg
 		return
@@ -231,6 +231,7 @@ func (m *MessageHistory) GetRecent() []ChatMessage {
 	tempHead := m.Head
 	for tempHead%m.Size != m.Head%m.Size && tempHead >= 0 {
 		recent = append(recent, m.History[tempHead%m.Size])
+		tempHead++
 	}
 	m.mu.Unlock()
 	return recent

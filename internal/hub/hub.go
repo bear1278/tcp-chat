@@ -164,7 +164,7 @@ func (h *Hub) HandleCommand(client *client.Client, command string, his *history.
 	case "/time":
 		output = fmt.Sprintf("%d", time.Now().Format("15:04:05"))
 	default:
-		msg := chatMessage.ParseIncomingMessage(output, client.ID)
+		msg := chatMessage.ParseIncomingMessage(command, client.ID)
 		his.Add(msg)
 		h.broadcast <- msg
 		return
