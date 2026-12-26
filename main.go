@@ -190,6 +190,11 @@ func (h *Hub) handleClientMessages(client *Client) {
 		h.logger.Println(text)
 		h.HandleCommand(client, text)
 	}
+	if err := scanner.Err(); err != nil {
+		h.logger.Printf("connection %s fall: %v", client.ID, err)
+	} else {
+		h.logger.Printf("Client %s has been disconnected (EOF)", client.ID)
+	}
 }
 
 func (h *Hub) CleanupClient(client *Client) {
