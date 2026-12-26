@@ -173,11 +173,57 @@ func StartEchoServer(port string, h *Hub) error {
 		if err != nil {
 			return err
 		}
-		client := &Client{
-			ID:       GenerateClientID(),
-			Conn:     conn,
-			JoinTime: time.Now(),
+		client := h.setupClientConnection(conn)
+		if client == nil {
+			continue
 		}
+		go h.handleClientMessages(client)
 		go h.handleClient(client.Conn, client.ID)
+	}
+}
+
+func (h *Hub) setupClientConnection(conn net.Conn) *Client {
+	client := &Client{
+		ID:       GenerateClientID(),
+		Conn:     conn,
+		JoinTime: time.Now(),
+	}
+	err := conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	if err != nil {
+		log.Println("Error setting read deadline:", err)
+		return nil
+	}
+	_, err = client.Conn.Write([]byte("Hello\n"))
+	if err != nil {
+		log.Println("Error:", err)
+		return nil
+	}
+	h.register <- client
+	return client
+}
+
+func (h *Hub) handleClientMessages(client *Client) {
+	defer func() {
+		h.cleanupClient(client)
+	}()
+	scanner := bufio.NewScanner(client.Conn)
+	log.Println(h.GetClientCount())
+	for scanner.Scan() {
+		text := scanner.Text()
+		log.Println(text)
+		msg := ParseIncomingMessage(text, client.ID)
+		h.broadcast <- msg
+		client.Conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	}
+}
+
+func (h *Hub) cleanupClient(client *Client) {
+	log.Println("Closing connection")
+	client.Conn.Close()
+	h.unregister <- client
+	h.broadcast <- ChatMessage{
+		Timestamp:   time.Now(),
+		MessageType: "system",
+		Content:     fmt.Sprintf("User %s has been disconnected", client.ID),
 	}
 }
