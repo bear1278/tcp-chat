@@ -23,12 +23,12 @@ type Client struct {
 }
 
 func HandleClient(client *Client) error {
-	scanner := bufio.NewScanner(client.conn)
+	scanner := bufio.NewScanner(client.Conn)
 	for scanner.Scan() {
 		text := scanner.Text()
 		msg := ParseIncomingMessage(text, client.ID)
 		formatted := FormatMessage(msg)
-		_, err := client.conn.Write([]byte(formatted + "\n"))
+		_, err := client.Conn.Write([]byte(formatted + "\n"))
 		if err != nil {
 			return err
 		}
