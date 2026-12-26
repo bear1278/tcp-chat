@@ -23,6 +23,52 @@ type Client struct {
 	JoinTime time.Time
 }
 
+type Hub struct {
+	clients    map[*Client]bool
+	broadcast  chan ChatMessage
+	register   chan *Client
+	unregister chan *Client
+}
+
+func NewHub() *Hub {
+	return &Hub{
+		broadcast:  make(chan ChatMessage),
+		register:   make(chan *Client),
+		unregister: make(chan *Client),
+		clients:    make(map[*Client]bool),
+	}
+}
+
+func (h *Hub) Run() {
+	for {
+		select {
+		case client := <-h.register:
+			log.Println("Register client")
+			h.clients[client] = true
+		case client := <-h.unregister:
+			log.Println("Unregister client")
+			if _, ok := h.clients[client]; ok {
+				delete(h.clients, client)
+			}
+		case message := <-h.broadcast:
+			log.Println("Broadcast message")
+			h.BroadcastMessage(message)
+		}
+	}
+}
+func (h *Hub) BroadcastMessage(msg ChatMessage) {
+	for client := range h.clients {
+		if client.ID == msg.ClientID {
+			continue
+		}
+		formatted := FormatMessage(msg)
+		_, err := client.Conn.Write([]byte(formatted + "\n"))
+		if err != nil {
+			log.Println("Error writing to client:", err)
+		}
+	}
+}
+
 func HandleClient(client *Client) error {
 	scanner := bufio.NewScanner(client.Conn)
 	for scanner.Scan() {
@@ -37,21 +83,24 @@ func HandleClient(client *Client) error {
 	return nil
 }
 
-func handleClient(conn net.Conn, clientID string) {
+func (h *Hub) handleClient(conn net.Conn, clientID string) {
+	client := &Client{
+		ID:       clientID,
+		Conn:     conn,
+		JoinTime: time.Now(),
+	}
+	h.register <- client
 	defer func() {
 		log.Println("Closing connection")
 		conn.Close()
+		h.unregister <- client
 	}()
 	scanner := bufio.NewScanner(conn)
 	for scanner.Scan() {
 		text := scanner.Text()
 		log.Println(text)
 		msg := ParseIncomingMessage(text, clientID)
-		formatted := FormatMessage(msg)
-		_, err := conn.Write([]byte(formatted + "\n"))
-		if err != nil {
-			return
-		}
+		h.broadcast <- msg
 	}
 }
 
@@ -81,13 +130,16 @@ func ParseIncomingMessage(raw string, senderID string) ChatMessage {
 }
 
 func main() {
-	err := StartEchoServer(":8080")
+	hub := NewHub()
+	go hub.Run()
+	err := StartEchoServer(":8080", hub)
 	if err != nil {
 		fmt.Println(err)
 	}
+
 }
 
-func StartEchoServer(port string) error {
+func StartEchoServer(port string, h *Hub) error {
 	listener, err := net.Listen("tcp", port)
 	if err != nil {
 		return err
@@ -103,6 +155,6 @@ func StartEchoServer(port string) error {
 			Conn:     conn,
 			JoinTime: time.Now(),
 		}
-		go handleClient(client.Conn, client.ID)
+		go h.handleClient(client.Conn, client.ID)
 	}
 }
