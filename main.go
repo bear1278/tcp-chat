@@ -35,6 +35,51 @@ type Request struct {
 	Response chan []string
 }
 
+type MessageHistory struct {
+	History []ChatMessage
+	Size    int
+	Head    int
+}
+
+func NewMessageHistory(size int) *MessageHistory {
+	return &MessageHistory{
+		History: make([]ChatMessage, size),
+		Size:    size,
+		Head:    0,
+	}
+}
+
+func (c *Client) sendMessage(message ChatMessage) error {
+	_, err := c.Conn.Write([]byte(FormatMessage(message) + "\n"))
+	return err
+}
+
+func (m *MessageHistory) Add(msg ChatMessage) {
+	m.History[m.Head%m.Size] = msg
+	m.Head++
+}
+
+func (m *MessageHistory) GetRecent() []ChatMessage {
+	recent := make([]ChatMessage, 0)
+	tempHead := m.Head
+	for tempHead%m.Size != m.Head%m.Size && tempHead >= 0 {
+		recent = append(recent, m.History[tempHead%m.Size])
+	}
+	return recent
+}
+
+func (h *Hub) SendUserList(client *Client) {
+	clients := h.GetActiveClients()
+	sb := strings.Builder{}
+	sb.WriteString("List of clients:\n")
+	for _, c := range clients {
+		sb.WriteString(fmt.Sprintf(c))
+	}
+	msg := ParseIncomingMessage(sb.String(), client.ID)
+	msg.MessageType = "system"
+	client.sendMessage(msg)
+}
+
 func NewHub() *Hub {
 	return &Hub{
 		broadcast:  make(chan ChatMessage),
@@ -73,8 +118,7 @@ func (h *Hub) BroadcastMessage(msg ChatMessage) {
 		if id == msg.ClientID {
 			continue
 		}
-		formatted := FormatMessage(msg)
-		_, err := client.Conn.Write([]byte(formatted + "\n"))
+		err := client.sendMessage(msg)
 		if err != nil {
 			log.Println("Error writing to client:", err)
 		}
@@ -96,8 +140,7 @@ func HandleClient(client *Client) error {
 	for scanner.Scan() {
 		text := scanner.Text()
 		msg := ParseIncomingMessage(text, client.ID)
-		formatted := FormatMessage(msg)
-		_, err := client.Conn.Write([]byte(formatted + "\n"))
+		err := client.sendMessage(msg)
 		if err != nil {
 			return err
 		}
@@ -193,7 +236,12 @@ func (h *Hub) setupClientConnection(conn net.Conn) *Client {
 		log.Println("Error setting read deadline:", err)
 		return nil
 	}
-	_, err = client.Conn.Write([]byte("Hello\n"))
+	msg := ChatMessage{
+		Timestamp:   time.Now(),
+		MessageType: "system",
+		Content:     "Hello",
+	}
+	err = client.sendMessage(msg)
 	if err != nil {
 		log.Println("Error:", err)
 		return nil
@@ -211,8 +259,7 @@ func (h *Hub) handleClientMessages(client *Client) {
 	for scanner.Scan() {
 		text := scanner.Text()
 		log.Println(text)
-		msg := ParseIncomingMessage(text, client.ID)
-		h.broadcast <- msg
+		h.HandleCommand(client, text)
 		client.Conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	}
 }
@@ -226,4 +273,26 @@ func (h *Hub) cleanupClient(client *Client) {
 		MessageType: "system",
 		Content:     fmt.Sprintf("User %s has been disconnected", client.ID),
 	}
+}
+
+func (h *Hub) HandleCommand(client *Client, command string) {
+	output := "Invalid command"
+	switch command {
+	case "/help":
+		output = "/users: list of users\n/quit: disconnect\n/help: display this help\n/time: current time"
+	case "/quit":
+		h.cleanupClient(client)
+		return
+	case "/users":
+		h.SendUserList(client)
+		return
+	case "/time":
+		output = fmt.Sprintf("%d", time.Now().Format("15:04:05"))
+	default:
+		msg := ParseIncomingMessage(output, client.ID)
+		h.broadcast <- msg
+	}
+	msg := ParseIncomingMessage(output, client.ID)
+	msg.MessageType = "system"
+	client.sendMessage(msg)
 }
