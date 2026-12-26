@@ -74,19 +74,19 @@ func StartEchoServer(port string) error {
 		return err
 	}
 	defer listener.Close()
-	conn, err := listener.Accept()
-	if err != nil {
-		return err
-	}
-	scanner := bufio.NewScanner(conn)
-	for scanner.Scan() {
-		text := scanner.Text()
-		msg := ParseIncomingMessage(text, "1")
-		formatted := FormatMessage(msg)
-		_, err = conn.Write([]byte(formatted + "\n"))
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		client := &Client{
+			ID:       GenerateClientID(),
+			Conn:     conn,
+			JoinTime: time.Now(),
+		}
+		err = HandleClient(client)
 		if err != nil {
 			return err
 		}
 	}
-	return nil
 }
