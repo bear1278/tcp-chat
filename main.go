@@ -31,19 +31,20 @@ func main() {
 	h := NewHub(logger)
 
 	go h.Run(ctx)
-	err := StartEchoServer(":8080", h)
+	err := StartEchoServer(":8080", h, ctx)
 	if err != nil {
 		fmt.Println(err)
 	}
 
 }
 
-func StartEchoServer(port string, h *Hub) error {
+func StartEchoServer(port string, h *Hub, ctx context.Context) error {
 	listener, err := net.Listen("tcp", port)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
+	go func() { <-ctx.Done(); listener.Close() }()
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -107,6 +108,7 @@ func (h *Hub) Run(ctx context.Context) {
 			if err != nil {
 				h.logger.Println(err)
 			}
+			return
 		case client := <-h.register:
 			h.logger.Println("Register client")
 			h.clients[client.ID] = client
