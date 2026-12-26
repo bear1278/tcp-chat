@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"github.com/google/uuid"
 	"net"
 	"strings"
 	"time"
@@ -13,6 +14,30 @@ type ChatMessage struct {
 	ClientID    string
 	Content     string
 	MessageType string
+}
+
+type Client struct {
+	ID       string
+	conn     net.Conn
+	JoinTime time.Time
+}
+
+func HandleClient(client *Client) error {
+	scanner := bufio.NewScanner(client.conn)
+	for scanner.Scan() {
+		text := scanner.Text()
+		msg := ParseIncomingMessage(text, client.ID)
+		formatted := FormatMessage(msg)
+		_, err := client.conn.Write([]byte(formatted + "\n"))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func GenerateClientID() string {
+	return uuid.NewString()
 }
 
 func FormatMessage(msg ChatMessage) string {
