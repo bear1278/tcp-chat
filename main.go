@@ -24,7 +24,7 @@ type Client struct {
 }
 
 type Hub struct {
-	clients    map[*Client]bool
+	clients    map[string]*Client
 	broadcast  chan ChatMessage
 	register   chan *Client
 	unregister chan *Client
@@ -35,7 +35,7 @@ func NewHub() *Hub {
 		broadcast:  make(chan ChatMessage),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
-		clients:    make(map[*Client]bool),
+		clients:    make(map[string]*Client),
 	}
 }
 
@@ -44,11 +44,11 @@ func (h *Hub) Run() {
 		select {
 		case client := <-h.register:
 			log.Println("Register client")
-			h.clients[client] = true
+			h.clients[client.ID] = client
 		case client := <-h.unregister:
 			log.Println("Unregister client")
-			if _, ok := h.clients[client]; ok {
-				delete(h.clients, client)
+			if _, ok := h.clients[client.ID]; ok {
+				delete(h.clients, client.ID)
 			}
 		case message := <-h.broadcast:
 			log.Println("Broadcast message")
@@ -57,8 +57,8 @@ func (h *Hub) Run() {
 	}
 }
 func (h *Hub) BroadcastMessage(msg ChatMessage) {
-	for client := range h.clients {
-		if client.ID == msg.ClientID {
+	for id, client := range h.clients {
+		if id == msg.ClientID {
 			continue
 		}
 		formatted := FormatMessage(msg)
