@@ -29,11 +29,15 @@ func (m *MessageHistory) Add(msg chatMessage.ChatMessage) {
 }
 
 func (m *MessageHistory) GetRecent() []chatMessage.ChatMessage {
-	m.mu.Lock()
 	recent := make([]chatMessage.ChatMessage, 0)
 	tempHead := m.Head
-	for tempHead%m.Size != m.Head%m.Size && tempHead >= 0 {
+	if m.Head <= m.Size-1 {
+		tempHead = 0
+	}
+	first := true
+	for (tempHead%m.Size != m.Head%m.Size || first) && m.History[tempHead%m.Size] != (chatMessage.ChatMessage{}) {
 		recent = append(recent, m.History[tempHead%m.Size])
+		first = false
 		tempHead++
 	}
 	m.mu.Unlock()
