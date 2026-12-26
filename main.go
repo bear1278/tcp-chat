@@ -24,7 +24,7 @@ type ServerStats struct {
 
 func main() {
 	ctx, cancel := signal.NotifyContext(
-		context.Background(), os.Interrupt,
+		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
 	defer cancel()
 	logger := setupLogging("")
@@ -349,14 +349,17 @@ func setupSignalHandling() chan os.Signal {
 }
 
 func (h *Hub) Shutdown(ctx context.Context) error {
-	h.broadcast <- ChatMessage{
+	h.BroadcastMessage(ChatMessage{
 		Timestamp:   time.Now(),
 		MessageType: "system",
 		Content:     "Server shutting down!",
-	}
+	})
 	close(h.broadcast)
 	for _, client := range h.clients {
-		h.CleanupClient(client)
+		if err := client.Conn.Close(); err != nil {
+			h.logger.Println("Error closing client connection:", err)
+		}
 	}
+	h.clients = make(map[string]*Client)
 	return nil
 }
