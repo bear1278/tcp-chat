@@ -43,7 +43,7 @@ func StartEchoServer(port string, h *Hub) error {
 		if err != nil {
 			return err
 		}
-		client := h.SetupClientConnection(conn)
+		client := h.setupClientConnection(conn)
 		if client == nil {
 			continue
 		}
@@ -135,7 +135,7 @@ func (h *Hub) GetClientCount() int {
 	return len(h.GetActiveClients())
 }
 
-func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
+func (h *Hub) setupClientConnection(conn net.Conn) *Client {
 	client := &Client{
 		ID:       GenerateClientID(),
 		Conn:     conn,
