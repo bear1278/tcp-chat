@@ -6,14 +6,24 @@ import (
 	"github.com/google/uuid"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
 )
 
+type ServerStats struct {
+	ActiveConnections      int
+	TotalMessagesProcessed int64
+	UptimeSeconds          int64
+	ErrorCount             int
+}
+
 func main() {
-	his := NewMessageHistory(50)
-	h := NewHub(his)
+
+	logger := setupLogging("")
+	h := NewHub(logger)
+
 	go h.Run()
 	err := StartEchoServer(":8080", h)
 	if err != nil {
@@ -52,9 +62,11 @@ type Hub struct {
 	unregister chan *Client
 	requests   chan Request
 	history    *MessageHistory
+	logger     *log.Logger
 }
 
-func NewHub(his *MessageHistory) *Hub {
+func NewHub(logger *log.Logger) *Hub {
+	his := NewMessageHistory(50)
 	return &Hub{
 		broadcast:  make(chan ChatMessage),
 		register:   make(chan *Client),
@@ -62,6 +74,7 @@ func NewHub(his *MessageHistory) *Hub {
 		clients:    make(map[string]*Client),
 		requests:   make(chan Request),
 		history:    his,
+		logger:     logger,
 	}
 }
 
@@ -81,15 +94,15 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case client := <-h.register:
-			log.Println("Register client")
+			h.logger.Println("Register client")
 			h.clients[client.ID] = client
 		case client := <-h.unregister:
-			log.Println("Unregister client")
+			h.logger.Println("Unregister client")
 			if _, ok := h.clients[client.ID]; ok {
 				delete(h.clients, client.ID)
 			}
 		case message := <-h.broadcast:
-			log.Println("Broadcast message")
+			h.logger.Println("Broadcast message")
 			h.BroadcastMessage(message)
 		case request := <-h.requests:
 			response := make([]string, 0)
@@ -107,7 +120,7 @@ func (h *Hub) BroadcastMessage(msg ChatMessage) {
 		}
 		err := client.SendMessage(msg)
 		if err != nil {
-			log.Println("Error writing to client:", err)
+			h.logger.Println("Error writing to client:", err)
 		}
 	}
 }
@@ -130,7 +143,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
 	}
 	err := conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	if err != nil {
-		log.Println("Error setting read deadline:", err)
+		h.logger.Println("Error setting read deadline:", err)
 		return nil
 	}
 	msg := ChatMessage{
@@ -140,7 +153,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
 	}
 	err = client.SendMessage(msg)
 	if err != nil {
-		log.Println("Error:", err)
+		h.logger.Println("Error:", err)
 		return nil
 	}
 	msg = ChatMessage{
@@ -150,7 +163,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
 	}
 	err = client.SendMessage(msg)
 	if err != nil {
-		log.Println("Error:", err)
+		h.logger.Println("Error:", err)
 		return nil
 	}
 	h.register <- client
@@ -159,19 +172,25 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *Client {
 
 func (h *Hub) HandleClientMessages(client *Client) {
 	defer func() {
+		if r := recover(); r != nil {
+			h.logger.Printf("recovered: %v", r)
+		}
+	}()
+	defer func() {
 		h.CleanupClient(client)
 	}()
+
 	scanner := bufio.NewScanner(client.Conn)
-	log.Println(h.GetClientCount())
+	h.logger.Println(h.GetClientCount())
 	for scanner.Scan() {
 		text := scanner.Text()
-		log.Println(text)
+		h.logger.Println(text)
 		h.HandleCommand(client, text)
 	}
 }
 
 func (h *Hub) CleanupClient(client *Client) {
-	log.Println("Closing connection")
+	h.logger.Println("Closing connection")
 	client.Conn.Close()
 	h.unregister <- client
 	h.broadcast <- ChatMessage{
@@ -294,4 +313,8 @@ func ParseIncomingMessage(raw string, senderID string) ChatMessage {
 		Content:     raw,
 		MessageType: "user",
 	}
+}
+
+func setupLogging(level string) *log.Logger {
+	log.New(os.Stdout, "[TCP-CHAT] "+level, log.LstdFlags)
 }
