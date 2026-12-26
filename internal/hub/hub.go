@@ -17,20 +17,22 @@ type Request struct {
 }
 
 type Hub struct {
-	clients    map[string]*client.Client
-	broadcast  chan chatMessage.ChatMessage
-	register   chan *client.Client
-	unregister chan *client.Client
-	requests   chan Request
+	clients        map[string]*client.Client
+	broadcast      chan chatMessage.ChatMessage
+	register       chan *client.Client
+	unregister     chan *client.Client
+	requests       chan Request
+	messageHistory *history.MessageHistory
 }
 
-func NewHub() *Hub {
+func NewHub(his *history.MessageHistory) *Hub {
 	return &Hub{
-		broadcast:  make(chan chatMessage.ChatMessage),
-		register:   make(chan *client.Client),
-		unregister: make(chan *client.Client),
-		clients:    make(map[string]*client.Client),
-		requests:   make(chan Request),
+		broadcast:      make(chan chatMessage.ChatMessage),
+		register:       make(chan *client.Client),
+		unregister:     make(chan *client.Client),
+		clients:        make(map[string]*client.Client),
+		requests:       make(chan Request),
+		messageHistory: his,
 	}
 }
 
@@ -91,7 +93,7 @@ func (h *Hub) GetClientCount() int {
 	return len(h.GetActiveClients())
 }
 
-func (h *Hub) SetupClientConnection(conn net.Conn, his *history.MessageHistory) *client.Client {
+func (h *Hub) SetupClientConnection(conn net.Conn) *client.Client {
 	client := &client.Client{
 		ID:       client.GenerateClientID(),
 		Conn:     conn,
@@ -115,7 +117,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn, his *history.MessageHistory) 
 	msg = chatMessage.ChatMessage{
 		Timestamp:   time.Now(),
 		MessageType: "system",
-		Content:     history.FormatHistory(his.GetRecent()),
+		Content:     history.FormatHistory(h.messageHistory.GetRecent()),
 	}
 	err = client.SendMessage(msg)
 	if err != nil {
@@ -126,7 +128,7 @@ func (h *Hub) SetupClientConnection(conn net.Conn, his *history.MessageHistory) 
 	return client
 }
 
-func (h *Hub) HandleClientMessages(client *client.Client, his *history.MessageHistory) {
+func (h *Hub) HandleClientMessages(client *client.Client) {
 	defer func() {
 		h.CleanupClient(client)
 	}()
@@ -135,7 +137,7 @@ func (h *Hub) HandleClientMessages(client *client.Client, his *history.MessageHi
 	for scanner.Scan() {
 		text := scanner.Text()
 		log.Println(text)
-		h.HandleCommand(client, text, his)
+		h.HandleCommand(client, text)
 	}
 }
 
@@ -150,7 +152,7 @@ func (h *Hub) CleanupClient(client *client.Client) {
 	}
 }
 
-func (h *Hub) HandleCommand(client *client.Client, command string, his *history.MessageHistory) {
+func (h *Hub) HandleCommand(client *client.Client, command string) {
 	output := "Invalid command"
 	switch command {
 	case "/help":
@@ -165,7 +167,7 @@ func (h *Hub) HandleCommand(client *client.Client, command string, his *history.
 		output = fmt.Sprintf("%d", time.Now().Format("15:04:05"))
 	default:
 		msg := chatMessage.ParseIncomingMessage(command, client.ID)
-		his.Add(msg)
+		h.messageHistory.Add(msg)
 		h.broadcast <- msg
 		return
 	}

@@ -193,7 +193,7 @@ func (h *Hub) HandleCommand(client *Client, command string) {
 		h.SendUserList(client)
 		return
 	case "/time":
-		output = fmt.Sprintf("%d", time.Now().Format("15:04:05"))
+		output = fmt.Sprintf("%s", time.Now().Format("15:04:05"))
 	default:
 		msg := ParseIncomingMessage(command, client.ID)
 		h.history.Add(msg)
