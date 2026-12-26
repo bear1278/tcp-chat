@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"github.com/google/uuid"
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -20,11 +23,14 @@ type ServerStats struct {
 }
 
 func main() {
-
+	ctx, cancel := signal.NotifyContext(
+		context.Background(), os.Interrupt,
+	)
+	defer cancel()
 	logger := setupLogging("")
 	h := NewHub(logger)
 
-	go h.Run()
+	go h.Run(ctx)
 	err := StartEchoServer(":8080", h)
 	if err != nil {
 		fmt.Println(err)
@@ -93,9 +99,14 @@ func (h *Hub) SendUserList(client *Client) {
 	}
 }
 
-func (h *Hub) Run() {
+func (h *Hub) Run(ctx context.Context) {
 	for {
 		select {
+		case <-ctx.Done():
+			err := h.Shutdown(ctx)
+			if err != nil {
+				h.logger.Println(err)
+			}
 		case client := <-h.register:
 			h.logger.Println("Register client")
 			h.clients[client.ID] = client
@@ -328,4 +339,24 @@ func ParseIncomingMessage(raw string, senderID string) ChatMessage {
 
 func setupLogging(level string) *log.Logger {
 	return log.New(os.Stdout, "[TCP-CHAT] "+level, log.LstdFlags)
+}
+
+func setupSignalHandling() chan os.Signal {
+	signalChan := make(chan os.Signal, 1)
+	signal.Notify(signalChan, os.Interrupt)
+	signal.Notify(signalChan, syscall.SIGTERM)
+	return signalChan
+}
+
+func (h *Hub) Shutdown(ctx context.Context) error {
+	h.broadcast <- ChatMessage{
+		Timestamp:   time.Now(),
+		MessageType: "system",
+		Content:     "Server shutting down!",
+	}
+	close(h.broadcast)
+	for _, client := range h.clients {
+		h.CleanupClient(client)
+	}
+	return nil
 }
