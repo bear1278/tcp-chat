@@ -316,5 +316,5 @@ func ParseIncomingMessage(raw string, senderID string) ChatMessage {
 }
 
 func setupLogging(level string) *log.Logger {
-	log.New(os.Stdout, "[TCP-CHAT] "+level, log.LstdFlags)
+	return log.New(os.Stdout, "[TCP-CHAT] "+level, log.LstdFlags)
 }
