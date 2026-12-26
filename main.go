@@ -28,6 +28,11 @@ type Hub struct {
 	broadcast  chan ChatMessage
 	register   chan *Client
 	unregister chan *Client
+	requests   chan Request
+}
+
+type Request struct {
+	Response chan []string
 }
 
 func NewHub() *Hub {
@@ -36,6 +41,7 @@ func NewHub() *Hub {
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		clients:    make(map[string]*Client),
+		requests:   make(chan Request),
 	}
 }
 
@@ -53,6 +59,12 @@ func (h *Hub) Run() {
 		case message := <-h.broadcast:
 			log.Println("Broadcast message")
 			h.BroadcastMessage(message)
+		case request := <-h.requests:
+			response := make([]string, 0)
+			for id, _ := range h.clients {
+				response = append(response, id)
+			}
+			request.Response <- response
 		}
 	}
 }
@@ -67,6 +79,16 @@ func (h *Hub) BroadcastMessage(msg ChatMessage) {
 			log.Println("Error writing to client:", err)
 		}
 	}
+}
+
+func (h *Hub) GetActiveClients() []string {
+	req := Request{Response: make(chan []string)}
+	h.requests <- req
+	return <-req.Response
+}
+
+func (h *Hub) GetClientCount() int {
+	return len(h.GetActiveClients())
 }
 
 func HandleClient(client *Client) error {
@@ -96,6 +118,7 @@ func (h *Hub) handleClient(conn net.Conn, clientID string) {
 		h.unregister <- client
 	}()
 	scanner := bufio.NewScanner(conn)
+	log.Println(h.GetClientCount())
 	for scanner.Scan() {
 		text := scanner.Text()
 		log.Println(text)
