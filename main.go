@@ -87,7 +87,10 @@ func (h *Hub) SendUserList(client *Client) {
 	}
 	msg := ParseIncomingMessage(sb.String(), client.ID)
 	msg.MessageType = "system"
-	client.SendMessage(msg)
+	err := client.SendMessage(msg)
+	if err != nil {
+		h.logger.Println(err)
+	}
 }
 
 func (h *Hub) Run() {
@@ -221,7 +224,10 @@ func (h *Hub) HandleCommand(client *Client, command string) {
 	}
 	msg := ParseIncomingMessage(output, client.ID)
 	msg.MessageType = "system"
-	client.SendMessage(msg)
+	err := client.SendMessage(msg)
+	if err != nil {
+		h.logger.Println("Error writing to client:", err)
+	}
 }
 
 type MessageHistory struct {
