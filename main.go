@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"github.com/google/uuid"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -34,6 +35,24 @@ func HandleClient(client *Client) error {
 		}
 	}
 	return nil
+}
+
+func handleClient(conn net.Conn, clientID string) {
+	defer func() {
+		log.Println("Closing connection")
+		conn.Close()
+	}()
+	scanner := bufio.NewScanner(conn)
+	for scanner.Scan() {
+		text := scanner.Text()
+		log.Println(text)
+		msg := ParseIncomingMessage(text, clientID)
+		formatted := FormatMessage(msg)
+		_, err := conn.Write([]byte(formatted + "\n"))
+		if err != nil {
+			return
+		}
+	}
 }
 
 func GenerateClientID() string {
@@ -84,9 +103,6 @@ func StartEchoServer(port string) error {
 			Conn:     conn,
 			JoinTime: time.Now(),
 		}
-		err = HandleClient(client)
-		if err != nil {
-			return err
-		}
+		go handleClient(client.Conn, client.ID)
 	}
 }
