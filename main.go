@@ -58,7 +58,7 @@ type ServerConfig struct {
 
 func parseCommandLineArgs() ServerConfig {
 	port := flag.String("port", "8080", "server port")
-	maxConnections := flag.Int("max-connections", 1, "maximum number of concurrent connections")
+	maxConnections := flag.Int("max-connections", 0, "maximum number of concurrent connections")
 	LogLevel := flag.String("log-level", "info", "log level")
 	MessageHistorySize := flag.Int("message-history-size", 50, "message history size")
 	flag.Parse()
@@ -123,17 +123,24 @@ func StartEchoServer(port string, h *Hub, ctx context.Context, cfg ServerConfig)
 	}
 	defer listener.Close()
 	go func() { <-ctx.Done(); listener.Close() }()
-	sem := make(chan struct{}, cfg.MaxConnections)
+	var sem chan struct{}
+	if cfg.MaxConnections > 0 {
+		sem = make(chan struct{}, cfg.MaxConnections)
+	}
 	for {
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			return nil
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return nil
+			}
 		}
 		h.logger.Println(h.GetClientCount())
 		conn, err := listener.Accept()
 		if err != nil {
-			<-sem
+			if sem != nil {
+				<-sem
+			}
 			if ctx.Err() != nil {
 				return nil // listener закрыт при shutdown — это не ошибка
 			}
@@ -142,12 +149,16 @@ func StartEchoServer(port string, h *Hub, ctx context.Context, cfg ServerConfig)
 		client := h.setupClientConnection(conn)
 		if client == nil {
 			conn.Close()
-			<-sem
+			if sem != nil {
+				<-sem
+			}
 			continue
 		}
 		go func() {
 			h.handleClientMessages(client)
-			<-sem
+			if sem != nil {
+				<-sem
+			}
 		}()
 	}
 }
@@ -217,6 +228,7 @@ func (h *Hub) Run(ctx context.Context) {
 			}
 		case message := <-h.broadcast:
 			h.logger.Println("Broadcast message")
+			h.serverStats.TotalMessagesProcessed++
 			h.BroadcastMessage(message)
 		case request := <-h.requests:
 			response := make([]string, 0)
@@ -228,7 +240,6 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 func (h *Hub) BroadcastMessage(msg ChatMessage) {
-	h.serverStats.TotalMessagesProcessed++
 	for id, client := range h.clients {
 		if id == msg.ClientID {
 			continue
