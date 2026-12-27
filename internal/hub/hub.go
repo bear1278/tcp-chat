@@ -30,8 +30,8 @@ type Hub struct {
 	ServerStats domain.ServerStats
 }
 
-func NewHub(logger *log.Logger) *Hub {
-	his := history.NewMessageHistory(50)
+func NewHub(logger *log.Logger, messageHistorySize int) *Hub {
+	his := history.NewMessageHistory(messageHistorySize)
 	return &Hub{
 		broadcast:   make(chan domain.ChatMessage),
 		register:    make(chan *domain.Client),
@@ -120,18 +120,12 @@ func (h *Hub) SetupClientConnection(conn net.Conn) *domain.Client {
 		Conn:     conn,
 		JoinTime: time.Now(),
 	}
-	err := conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-	if err != nil {
-		h.ServerStats.ErrorCount++
-		h.Logger.Println("Error setting read deadline:", err)
-		return nil
-	}
 	msg := domain.ChatMessage{
 		Timestamp:   time.Now(),
 		MessageType: "system",
 		Content:     "Hello",
 	}
-	err = client.SendMessage(msg)
+	err := client.SendMessage(msg)
 	if err != nil {
 		h.ServerStats.ErrorCount++
 		h.Logger.Println("Error:", err)
@@ -217,8 +211,8 @@ func (h *Hub) HandleCommand(client *domain.Client, command string) {
 	}
 }
 
-func SetupLogging(level string) *log.Logger {
-	return log.New(os.Stdout, "[TCP-CHAT] "+level, log.LstdFlags)
+func SetupLogging() *log.Logger {
+	return log.New(os.Stdout, "[TCP-CHAT]", log.LstdFlags)
 }
 
 func (h *Hub) Shutdown(ctx context.Context) error {

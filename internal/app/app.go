@@ -17,8 +17,8 @@ func Run() {
 		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
 	defer cancel()
-	logger := hub.SetupLogging("")
-	h := hub.NewHub(logger)
+	logger := hub.SetupLogging()
+	h := hub.NewHub(logger, cfg.MessageHistorySize)
 	server.StartHTTPMonitoring(h, "8081")
 	go h.Run(ctx)
 	err := server.StartEchoServer(":"+cfg.Port, h, ctx, cfg)
