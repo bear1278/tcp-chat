@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"flag"
 	"fmt"
 	"github.com/google/uuid"
 	"log"
@@ -15,6 +16,35 @@ import (
 	"time"
 )
 
+type ServerConfig struct {
+	Port               string
+	MaxConnections     int
+	LogLevel           string
+	MessageHistorySize int
+}
+
+func parseCommandLineArgs() ServerConfig {
+	port := flag.String("port", "8080", "server port")
+	maxConnections := flag.Int("max-connections", 1, "maximum number of concurrent connections")
+	LogLevel := flag.String("log-level", "info", "log level")
+	MessageHistorySize := flag.Int("message-history-size", 50, "message history size")
+	flag.Parse()
+	return ServerConfig{
+		Port:               *port,
+		MaxConnections:     *maxConnections,
+		LogLevel:           *LogLevel,
+		MessageHistorySize: *MessageHistorySize,
+	}
+}
+
+func printStartupBanner(config ServerConfig) {
+	fmt.Println("╔══════════════════════════════════════╗\n║         TCP Chat Server              ║\n╚══════════════════════════════════════╝")
+	fmt.Println(fmt.Sprintf("Port:\t%s", config.Port))
+	fmt.Println(fmt.Sprintf("Max Connections:\t%d", config.MaxConnections))
+	fmt.Println(fmt.Sprintf("Log Level:\t%s", config.LogLevel))
+	fmt.Println("Connect using: telnet localhost 9090")
+}
+
 type ServerStats struct {
 	ActiveConnections      int
 	TotalMessagesProcessed int64
@@ -23,6 +53,8 @@ type ServerStats struct {
 }
 
 func main() {
+	cfg := parseCommandLineArgs()
+	printStartupBanner(cfg)
 	ctx, cancel := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
@@ -31,30 +63,46 @@ func main() {
 	h := NewHub(logger)
 
 	go h.Run(ctx)
-	err := StartEchoServer(":8080", h, ctx)
+	err := StartEchoServer(":"+cfg.Port, h, ctx, cfg)
 	if err != nil {
 		fmt.Println(err)
 	}
 
 }
 
-func StartEchoServer(port string, h *Hub, ctx context.Context) error {
+func StartEchoServer(port string, h *Hub, ctx context.Context, cfg ServerConfig) error {
 	listener, err := net.Listen("tcp", port)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
 	go func() { <-ctx.Done(); listener.Close() }()
+	sem := make(chan struct{}, cfg.MaxConnections)
 	for {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+		h.logger.Println(h.GetClientCount())
 		conn, err := listener.Accept()
 		if err != nil {
+			<-sem
+			if ctx.Err() != nil {
+				return nil // listener закрыт при shutdown — это не ошибка
+			}
 			return err
 		}
 		client := h.setupClientConnection(conn)
 		if client == nil {
+			conn.Close()
+			<-sem
 			continue
 		}
-		go h.handleClientMessages(client)
+		go func() {
+			h.handleClientMessages(client)
+			<-sem
+		}()
 	}
 }
 
