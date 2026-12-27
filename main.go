@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"github.com/google/uuid"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,6 +17,37 @@ import (
 	"syscall"
 	"time"
 )
+
+var startTime = time.Now()
+
+func startHTTPMonitoring(hub *Hub, port string) {
+	http.HandleFunc("/stats", handleStatsEndpoint(hub))
+	http.HandleFunc("/health", handleHealthEndpoint(hub))
+	go http.ListenAndServe(":"+port, nil)
+}
+
+type HealthStatus struct {
+	Status            string `json:"status"`
+	ActiveConnections int    `json:"active_connections"`
+	UptimeSeconds     int64  `json:"uptime_seconds"`
+}
+
+func handleHealthEndpoint(hub *Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		health := HealthStatus{
+			Status:            "healthy",
+			ActiveConnections: hub.GetClientCount(),
+			UptimeSeconds:     int64(time.Since(startTime).Seconds()),
+		}
+		resp, err := json.Marshal(health)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(err.Error()))
+			return
+		}
+		fmt.Fprint(w, string(resp))
+	}
+}
 
 type ServerConfig struct {
 	Port               string
@@ -37,6 +70,19 @@ func parseCommandLineArgs() ServerConfig {
 	}
 }
 
+func handleStatsEndpoint(hub *Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		hub.serverStats.ActiveConnections = hub.GetClientCount()
+		hub.serverStats.UptimeSeconds = int64(time.Since(startTime).Seconds())
+		resp, err := json.Marshal(hub.serverStats)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(err.Error()))
+		}
+		fmt.Fprint(w, string(resp))
+	}
+}
+
 func printStartupBanner(config ServerConfig) {
 	fmt.Println("╔══════════════════════════════════════╗\n║         TCP Chat Server              ║\n╚══════════════════════════════════════╝")
 	fmt.Println(fmt.Sprintf("Port:\t%s", config.Port))
@@ -46,10 +92,10 @@ func printStartupBanner(config ServerConfig) {
 }
 
 type ServerStats struct {
-	ActiveConnections      int
-	TotalMessagesProcessed int64
-	UptimeSeconds          int64
-	ErrorCount             int
+	ActiveConnections      int   `json:"active_connections"`
+	TotalMessagesProcessed int64 `json:"total_messages_processed"`
+	UptimeSeconds          int64 `json:"uptime_seconds"`
+	ErrorCount             int   `json:"error_count"`
 }
 
 func main() {
@@ -61,7 +107,7 @@ func main() {
 	defer cancel()
 	logger := setupLogging("")
 	h := NewHub(logger)
-
+	startHTTPMonitoring(h, "8081")
 	go h.Run(ctx)
 	err := StartEchoServer(":"+cfg.Port, h, ctx, cfg)
 	if err != nil {
@@ -111,25 +157,27 @@ type Request struct {
 }
 
 type Hub struct {
-	clients    map[string]*Client
-	broadcast  chan ChatMessage
-	register   chan *Client
-	unregister chan *Client
-	requests   chan Request
-	history    *MessageHistory
-	logger     *log.Logger
+	clients     map[string]*Client
+	broadcast   chan ChatMessage
+	register    chan *Client
+	unregister  chan *Client
+	requests    chan Request
+	history     *MessageHistory
+	logger      *log.Logger
+	serverStats ServerStats
 }
 
 func NewHub(logger *log.Logger) *Hub {
 	his := NewMessageHistory(50)
 	return &Hub{
-		broadcast:  make(chan ChatMessage),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
-		clients:    make(map[string]*Client),
-		requests:   make(chan Request),
-		history:    his,
-		logger:     logger,
+		broadcast:   make(chan ChatMessage),
+		register:    make(chan *Client),
+		unregister:  make(chan *Client),
+		clients:     make(map[string]*Client),
+		requests:    make(chan Request),
+		history:     his,
+		logger:      logger,
+		serverStats: ServerStats{},
 	}
 }
 
@@ -144,6 +192,7 @@ func (h *Hub) SendUserList(client *Client) {
 	msg.MessageType = "system"
 	err := client.SendMessage(msg)
 	if err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Println(err)
 	}
 }
@@ -154,6 +203,7 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-ctx.Done():
 			err := h.Shutdown(ctx)
 			if err != nil {
+				h.serverStats.ErrorCount++
 				h.logger.Println(err)
 			}
 			return
@@ -178,12 +228,14 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 func (h *Hub) BroadcastMessage(msg ChatMessage) {
+	h.serverStats.TotalMessagesProcessed++
 	for id, client := range h.clients {
 		if id == msg.ClientID {
 			continue
 		}
 		err := client.SendMessage(msg)
 		if err != nil {
+			h.serverStats.ErrorCount++
 			h.logger.Println("Error writing to client:", err)
 		}
 	}
@@ -207,6 +259,7 @@ func (h *Hub) setupClientConnection(conn net.Conn) *Client {
 	}
 	err := conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	if err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Println("Error setting read deadline:", err)
 		return nil
 	}
@@ -217,6 +270,7 @@ func (h *Hub) setupClientConnection(conn net.Conn) *Client {
 	}
 	err = client.SendMessage(msg)
 	if err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Println("Error:", err)
 		return nil
 	}
@@ -227,6 +281,7 @@ func (h *Hub) setupClientConnection(conn net.Conn) *Client {
 	}
 	err = client.SendMessage(msg)
 	if err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Println("Error:", err)
 		return nil
 	}
@@ -252,8 +307,10 @@ func (h *Hub) handleClientMessages(client *Client) {
 		h.HandleCommand(client, text)
 	}
 	if err := scanner.Err(); err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Printf("connection %s fall: %v", client.ID, err)
 	} else {
+		h.serverStats.ErrorCount++
 		h.logger.Printf("Client %s has been disconnected (EOF)", client.ID)
 	}
 }
@@ -292,6 +349,7 @@ func (h *Hub) HandleCommand(client *Client, command string) {
 	msg.MessageType = "system"
 	err := client.SendMessage(msg)
 	if err != nil {
+		h.serverStats.ErrorCount++
 		h.logger.Println("Error writing to client:", err)
 	}
 }
@@ -407,6 +465,7 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	close(h.broadcast)
 	for _, client := range h.clients {
 		if err := client.Conn.Close(); err != nil {
+			h.serverStats.ErrorCount++
 			h.logger.Println("Error closing client connection:", err)
 		}
 	}
